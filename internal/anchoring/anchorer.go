@@ -4,24 +4,28 @@ import (
 	"context"
 	"log/slog"
 	"math/big"
+	"sync"
 	"time"
 
 	"github.com/WildanFrananda/kinetix-notary-service/internal/notary"
 )
 
 type Anchorer struct {
-	scheme   notary.Scheme
-	salts    notary.SaltSource
-	secrets  notary.SecretSource
-	source   notary.SnapshotSource
-	store    notary.EpochStore
-	chain    notary.AnchorChain
-	quorum   Quorum
-	observer Observer
-	clock    func() time.Time
-	log      *slog.Logger
-	policy   Policy
-	two      *SchemeTwo
+	scheme       notary.Scheme
+	salts        notary.SaltSource
+	secrets      notary.SecretSource
+	source       notary.SnapshotSource
+	store        notary.EpochStore
+	chain        notary.AnchorChain
+	quorum       Quorum
+	observer     Observer
+	clock        func() time.Time
+	log          *slog.Logger
+	policy       Policy
+	two          *SchemeTwo
+	mu           sync.Mutex
+	provingSince time.Time
+	lastProvedAt time.Time
 }
 
 func NewAnchorer(
@@ -285,8 +289,7 @@ func (a *Anchorer) plan(
 		entries[i] = notary.Entry{Commitment: account.Commitment, Amount: account.Liability.Amount}
 	}
 
-	started := a.clock()
-	proof, err := a.two.Prover.Prove(ctx, notary.ProofRequest{
+	proof, elapsed, err := a.proveEpoch(ctx, notary.ProofRequest{
 		Number:          plan.Header.Number,
 		Depth:           plan.Confidential.Depth,
 		Entries:         entries,
@@ -294,8 +297,6 @@ func (a *Anchorer) plan(
 		TotalCommitment: plan.Confidential.TotalCommitment,
 		Blinding:        plan.Confidential.Blinding,
 	})
-	a.observer.Proved(a.clock().Sub(started), err != nil)
-
 	if err != nil {
 		return notary.EpochPlan{}, err
 	}
@@ -310,10 +311,51 @@ func (a *Anchorer) plan(
 		"accounts",
 		plan.Header.LeafCount,
 		"seconds",
-		a.clock().Sub(started).Seconds(),
+		elapsed.Seconds(),
 	)
 
 	return plan, nil
+}
+
+func (a *Anchorer) Proving() (bool, time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.provingSince.IsZero() {
+		return false, 0
+	}
+
+	return true, a.clock().Sub(a.provingSince)
+}
+
+func (a *Anchorer) LastProvedAt() time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.lastProvedAt
+}
+
+func (a *Anchorer) proveEpoch(ctx context.Context, request notary.ProofRequest) ([]byte, time.Duration, error) {
+	started := a.clock()
+
+	a.mu.Lock()
+	a.provingSince = started
+	a.mu.Unlock()
+
+	defer func() {
+		finished := a.clock()
+
+		a.mu.Lock()
+		a.provingSince = time.Time{}
+		a.lastProvedAt = finished
+		a.mu.Unlock()
+	}()
+
+	proof, err := a.two.Prover.Prove(ctx, request)
+	elapsed := a.clock().Sub(started)
+	a.observer.Proved(elapsed, err != nil)
+
+	return proof, elapsed, err
 }
 
 func (a *Anchorer) advance(ctx context.Context, lease notary.Lease, record notary.EpochRecord) error {
