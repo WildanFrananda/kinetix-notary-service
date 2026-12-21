@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 var ledgerID = notary.LedgerIdentity{ChainID: 84532, Address: notary.Address{0x4e, 0x86}}
 
 type rig struct {
+	clockMu  sync.Mutex
 	now      time.Time
 	chain    *notarytest.Chain
 	store    *notarytest.Store
@@ -60,7 +62,7 @@ func newRig(t *testing.T) *rig {
 		Scheme:         keccak.NewScheme(),
 	}
 	r.source = &notarytest.Source{Next: func() (notary.Snapshot, error) {
-		return notarytest.Snapshot(t, uint64(r.now.Unix())-30, notarytest.Liabilities(t, 12)), nil
+		return notarytest.Snapshot(t, uint64(r.clock().Unix())-30, notarytest.Liabilities(t, 12)), nil
 	}}
 	r.policy = anchoring.Policy{
 		Instance:      "notaryd-1",
@@ -95,11 +97,26 @@ func (r *rig) build() {
 	)
 }
 
-func (r *rig) clock() time.Time { return r.now }
+func (r *rig) clock() time.Time {
+	r.clockMu.Lock()
+	defer r.clockMu.Unlock()
+
+	return r.now
+}
 
 func (r *rig) advance(d time.Duration) {
+	r.clockMu.Lock()
 	r.now = r.now.Add(d)
-	r.chain.BlockTime = uint64(r.now.Unix())
+	blockTime := uint64(r.now.Unix())
+	r.clockMu.Unlock()
+
+	r.chain.BlockTime = blockTime
+}
+
+func (r *rig) advanceClock(d time.Duration) {
+	r.clockMu.Lock()
+	r.now = r.now.Add(d)
+	r.clockMu.Unlock()
 }
 
 func (r *rig) tick(t *testing.T) error {

@@ -6,9 +6,6 @@ FOUNDRY_SHA256_AMD64=7ca48e6ca3cac1bce1403ca67e5bc1dc3bc1fd818199c9957c7165079c2
 FOUNDRY_SHA256_ARM64=93fc23be26c8a902ca58fe54aa6ca28c880b58af95d052674933161df7928e6d
 ABIGEN_VERSION=v1.17.8
 GOLANGCI_LINT_VERSION=v2.15.0
-ADERYN_VERSION=v0.6.8
-ADERYN_SHA256_X86_64=ffd6ca658962e211a3ac821c646f69c8e14bf1b1001cbfe091bcd4535a691e46
-ADERYN_SHA256_AARCH64=961070bf5ee4ed0f82f67a261c616e1525ec1b036bae60cdaec94d087eb5e405
 PROTOC_VERSION=36.2
 PROTOC_SHA256_X86_64=121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278
 PROTOC_SHA256_AARCH_64=8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a
@@ -36,22 +33,18 @@ mkdir -p "$PREFIX"
 case "$(uname -m)" in
   x86_64 | amd64)
     arch=amd64
-    rust_arch=x86_64
     protoc_arch=x86_64
     bun_arch=x64
     foundry_sum=$FOUNDRY_SHA256_AMD64
-    aderyn_sum=$ADERYN_SHA256_X86_64
     protoc_sum=$PROTOC_SHA256_X86_64
     sqlc_sum=$SQLC_SHA256_AMD64
     bun_sum=$BUN_SHA256_X64
     ;;
   aarch64 | arm64)
     arch=arm64
-    rust_arch=aarch64
     protoc_arch=aarch_64
     bun_arch=aarch64
     foundry_sum=$FOUNDRY_SHA256_ARM64
-    aderyn_sum=$ADERYN_SHA256_AARCH64
     protoc_sum=$PROTOC_SHA256_AARCH_64
     sqlc_sum=$SQLC_SHA256_ARM64
     bun_sum=$BUN_SHA256_AARCH64
@@ -119,13 +112,7 @@ install_analysis() {
   python3 -m venv "$venv"
   "$venv/bin/pip" install --quiet --require-hashes --no-deps -r "$HERE/toolchain/slither-requirements.txt"
   ln -sf "$venv/bin/slither" "$PREFIX/slither"
-  archive="aderyn-${rust_arch}-unknown-linux-gnu.tar.xz"
-  fetch "https://github.com/Cyfrin/aderyn/releases/download/aderyn-${ADERYN_VERSION}/${archive}" \
-    "$work/$archive" "$aderyn_sum"
-  tar -xJf "$work/$archive" -C "$work"
-  install -m 0755 "$work/aderyn-${rust_arch}-unknown-linux-gnu/aderyn" "$PREFIX/"
   "$PREFIX/slither" --version
-  "$PREFIX/aderyn" --version
 }
 
 install_bun() {

@@ -9,6 +9,8 @@ import (
 	"github.com/WildanFrananda/kinetix-notary-service/internal/notary"
 )
 
+const provingAllowance = 10 * time.Minute
+
 type Runner struct {
 	anchorer *Anchorer
 	every    time.Duration
@@ -65,15 +67,24 @@ func (r *Runner) once(ctx context.Context) {
 
 func (r *Runner) Alive() (bool, time.Duration) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	last := r.lastTick
+	started := r.started
+	r.mu.Unlock()
+
 	if last.IsZero() {
-		last = r.started
+		last = started
 	}
 
 	if last.IsZero() {
 		return false, 0
+	}
+
+	if proving, elapsed := r.anchorer.Proving(); proving {
+		return elapsed <= provingAllowance, elapsed
+	}
+
+	if provedAt := r.anchorer.LastProvedAt(); provedAt.After(last) {
+		last = provedAt
 	}
 
 	since := r.clock().Sub(last)

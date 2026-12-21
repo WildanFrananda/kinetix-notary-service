@@ -26,7 +26,7 @@ with a local chain (anvil) started beside it and `KINETIX_NOTARY_TEST_RPC_URL` p
 
 ```sh
 bin/dev bin/ci                                  # the whole gate: bin/ci-contracts, then bin/ci-go
-bin/dev bin/ci-contracts                        # one half: forge fmt/build/test/snapshot, Slither, Aderyn
+bin/dev bin/ci-contracts                        # one half: forge fmt/build/test/snapshot, Slither
 bin/dev bin/ci-go                               # the other: generation, gofmt, vet, boundaries, lint, bin/test
 bin/dev sh -c 'cd contracts && forge test'      # contracts only
 bin/dev bin/test                                # Go suite with true coverage
@@ -200,8 +200,9 @@ admin keystores live in `KINETIX_NOTARY_KEYSTORE_DIR` (refused when inside a git
 anchorer lives in SOPS. Why the split is in PLAN.md §8.
 
 Every tool version lives in **one** place, `bin/install-toolchain`, installed by component
-(`foundry`, `abigen`, `lint`, `analysis`): Foundry and Aderyn by release tarball and SHA-256, abigen
-and golangci-lint by `go install @version`, Slither from a hash-locked requirements file. The
+(`foundry`, `abigen`, `lint`, `analysis`): Foundry, protoc, sqlc and bun by release tarball and SHA-256, abigen
+and golangci-lint by `go install @version`, Slither from a hash-locked requirements file. Aderyn was removed on
+2026-12-21 after Cyfrin retired it and withdrew all official binary downloads. The
 production image installs only `foundry abigen`. The toolchain image, the GitHub jobs and the GitLab
 jobs all run that script, so local and CI cannot drift. Bump a version there and nowhere else.
 
@@ -249,28 +250,17 @@ Package names say what a package provides (`keccak.NewScheme`, `ethereum.NewLedg
 - **`bin/ci`** is the single gate, `bin/ci-contracts` and then `bin/ci-go`: `forge fmt --check`,
   `forge build` (forge-lint with `deny = "warnings"`), `forge test` on the CI profile,
   `forge snapshot --check`, the fork suite, `bin/rehearse-deploy` (both deploy scripts on a throwaway
-  anvil with each network's chain id; nothing reaches a network), Slither and Aderyn; then binding
+  anvil with each network's chain id; nothing reaches a network), and Slither; then binding
   generation, `gofmt`, `go mod verify`, `go vet`, the boundary check, golangci-lint, and `bin/test`.
   `bin/ci` and `bin/ci-go` refuse to run without a node, because a skipped integration test proves
   nothing. `bin/ci-go` installs the Soldeer dependencies itself, so it passes from a clean checkout
   without the other half.
-- **`bin/analyze`** runs Slither and Aderyn over `contracts/src` and fails on anything not already
-  accepted. Accepted, and why: Slither `timestamp` (refusing a future snapshot needs
-  `block.timestamp`; a validator moves it by seconds), Aderyn `centralization-risk` (the admin and
-  anchorer roles are the design; the admin key never goes online), Aderyn `unchecked-return` on the
-  constructor's `_grantRole` (it cannot fail there, and the deployed ledger's source is frozen: an edit
-  would make the repository disagree with the verified bytecode); for `StatementCourt`, Aderyn
-  `centralization-risk` (the admin schedules signers, by design) and `reentrancy-state-change` (its only
-  external calls are `view` reads of the immutable ledger, compiled to STATICCALL, which cannot re-enter;
-  Slither, which tells a STATICCALL apart, reports nothing there); for `AnchorCouncil` and its scheme-2 copy
-  `ConfidentialAnchorCouncil`, Aderyn `centralization-risk` (the admin schedules memberships, behind a 7-day delay, by
-  design); for `LiabilityLedgerV2`, the same entries as v1's minus `unchecked-return`, which v2 fixes in code; for
-  `LedgerDirectory`, Aderyn `centralization-risk` (only the admin registers a successor, decision 23); for
-  `NotaryPaymaster`, Aderyn `centralization-risk` (only the admin withdraws the deposit, the kill switch of
-  decision 26, and only the admin adds to, unlocks or withdraws the stake, because the EntryPoint relocks a
-  stake whenever it grows and anyone else could cancel an unlocking). An accepted
-  entry that stops being reported also fails, so the list cannot rot. forge-lint's `reentrancy-events` is off in `foundry.toml`
-  for the same reason and with the same backstop: it flags any event after any external call.
+- **`bin/analyze`** runs Slither over `contracts/src` and fails on anything not already accepted in
+  `slither.config.json` (Slither `timestamp`: refusing a future snapshot needs `block.timestamp`; a
+  validator moves it by seconds). Aderyn was removed on 2026-12-21 after Cyfrin officially retired it and
+  withdrew all release tarballs; forge-lint (`deny = "warnings"`), Slither, and the Foundry unit, fuzz,
+  invariant and fork suites remain enforced. forge-lint's `reentrancy-events` is off in `foundry.toml`
+  because it flags any event after any external call.
 - **Two lint settings are decisions, not silencings.** `wrapcheck` ignores `.RecvMsg(`: the gRPC
   client interceptor that counts calls must hand the stream's own error back unchanged, because callers
   compare `io.EOF` by identity and a wrapped end of stream reads as a failure. It also ignores
@@ -293,7 +283,7 @@ Package names say what a package provides (`keccak.NewScheme`, `ethereum.NewLedg
   64→63 range check in the circuit turned the Go check red.
 - **The production verifier is gnark's output too, from the Aztec Ignition SRS.** `src/confidential/PlonkVerifier.sol`
   is the depth-8 verifier `notary-srs -from dist/srs/ignition-d8.srs -verifier` writes, byte for byte. It is in forge
-  fmt's and forge-lint's `ignore`. It is left out of Slither (`filter_paths`) and Aderyn (`-x`) the way `dependencies/`
+  fmt's and forge-lint's `ignore`. It is left out of Slither (`filter_paths`) the way `dependencies/`
   is, because it is third-party generated code that may never be edited. forge-lint reports `uninitialized-local` and
   `require-revert-in-loop` in its assembly, though it reports nothing on the test copy in `test/support`. `internal/plonk/production.go` pins four SHA-256s: the
   circuit at `D = 8`, the SRS, the verifying key and the verifier file.
@@ -491,7 +481,8 @@ token's subject into the request, so a request signed for another principal reco
 - **forge fmt's `ignore` is a list of the v1 files, not `src/**`.** The glob would have exempted the
   court too; the frozen files are named one by one.
 - **The fork test has its own profile** (`[profile.fork]`, `test = "fork"`), so a plain `forge test`
-  stays offline; `bin/ci-contracts` runs it with the public RPC and the pinned block from
+  stays offline; `bin/ci-contracts` runs it with `KINETIX_NOTARY_FORK_RPC_URL` (an archive RPC, since
+  `sepolia.base.org` prunes older history under EIP-4444) and the pinned blocks from
   `deploy/base-sepolia.env`.
   `GenerationTwoFork.t.sol` forks a later block, `KINETIX_NOTARY_FORK_GENERATION_BLOCK`, where the live directory
   exists, and `plonk-production.json` is proven for that block's next epoch: moving the block means proving the

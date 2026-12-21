@@ -4,7 +4,7 @@ ENV GOTOOLCHAIN=local \
     CGO_ENABLED=0
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-venv unzip xz-utils \
+    && apt-get install -y --no-install-recommends python3-venv unzip \
     && rm -rf /var/lib/apt/lists/*
 
 COPY bin/install-toolchain /opt/toolchain/bin/install-toolchain
